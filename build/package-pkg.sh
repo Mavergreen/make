@@ -62,7 +62,7 @@ root="$work/root"; dest="$root$prefix"
 mkdir -p "${dest%/*}" "$work/scripts" "$work/resources" "$work/component"
 COPYFILE_DISABLE=1 cp -Rp "$tree" "$dest"
 sh "$SHIPYARD_SCRIPTS/stage_product.sh" --stage "$root" --product "$short" --name "GNU Make" \
-  --version "$V" --updater-app "$app" --scripts-out "$work/scripts" >&2
+  --version "$V" --updater-app "$app" --slim-host 'bin/*' --scripts-out "$work/scripts" >&2
 find "$root" -name '._*' -exec rm -f {} + 2>/dev/null || true
 
 cp "$MAVERICKS_ROOT/scripts/resources/Welcome.html" "$work/resources/"

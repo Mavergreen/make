@@ -21,11 +21,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ver:
+  version-check:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.ver.outputs.full }}
       publish: ${{ steps.ver.outputs.release }}
+      mode: ${{ steps.ver.outputs.mode }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0, persist-credentials: false }
@@ -37,15 +38,21 @@ jobs:
         run: |
           set -eu
           mode="$(sh "$SHIPYARD_SCRIPTS/release-mode.sh")"
-          out="$(sh build/version.sh "$mode")"
-          full="$(printf '%s\n' "$out" | sed -n 's/^FULL=//p')"
-          rel="$(printf '%s\n' "$out" | sed -n 's/^RELEASE=//p')"
-          [ -n "$full" ] || { echo "::error::version.sh gave no FULL= line: $out"; exit 1; }
-          [ "$GITHUB_REF_NAME" = main ] || rel=no
-          { echo "full=$full"; echo "release=$rel"; } >> "$GITHUB_OUTPUT"
-          echo "version=$full publish=$rel"
+          full="$(sh "$SHIPYARD_SCRIPTS/release-version.sh" --product make --mode "$mode")"
+          minted=no; git rev-parse -q --verify "refs/tags/$full" >/dev/null && minted=yes
+          rel=no
+          # spec: SKILL.md "Release workflow" -- only a push to main or an explicit dispatch publishes
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/main|workflow_dispatch:*)
+              if [ "$mode" = local ] || [ "$minted" = no ]; then rel=yes; fi ;;
+          esac
+          sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product make --version "$full" --sha "$GITHUB_SHA" \
+            --mode "$mode" --publishing "$rel"
+          { echo "full=$full"; echo "release=$rel"; echo "mode=$mode"; } >> "$GITHUB_OUTPUT"
+          echo "version=$full publish=$rel mode=$mode"
 
   tests:
+    needs: [version-check]
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -64,7 +71,7 @@ jobs:
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
 
   build-arm64:
-    needs: [ver]
+    needs: [version-check]
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -90,7 +97,7 @@ jobs:
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
 
   build-x86_64:
-    needs: [ver]
+    needs: [version-check]
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -122,11 +129,11 @@ jobs:
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
 
   package:
-    needs: [ver, build-arm64, build-x86_64]
+    needs: [version-check, build-arm64, build-x86_64]
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      V: ${{ needs.ver.outputs.version }}
+      V: ${{ needs.version-check.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0, persist-credentials: false }
@@ -152,7 +159,7 @@ jobs:
             --out "$MAVERICKS_BUILD_ROOT/stage-universal"
       - name: Smoke the universal tree (static over both slices, runtime on arm64)
         run: MK_STAGE="$MAVERICKS_BUILD_ROOT/stage-universal" sh tests/smoke-test.sh
-      - name: Pin the version the ver job resolved
+      - name: Pin the version version-check resolved
         run: printf '%s\n' "$V" > VERSION
       - name: Build the universal Sparkle updater
         run: sh build/build-updater.sh --arch x86_64 --arch arm64 --out "$MAVERICKS_BUILD_ROOT/make-updater.app"
@@ -183,7 +190,7 @@ jobs:
           digest="$(sh "$SHIPYARD_SCRIPTS/release-state.sh")"
           sh "$SHIPYARD_SCRIPTS/release-state-record.sh" --notes-file "$DIST/RELEASE_NOTES.md" --digest "$digest"
       - name: Sign the pkg and write its feed
-        if: needs.ver.outputs.publish == 'yes'
+        if: needs.version-check.outputs.publish == 'yes'
         env:
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
@@ -195,7 +202,7 @@ jobs:
             --pkg-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/$V/make-$V.pkg" \
             --notes-file "$DIST/RELEASE_NOTES.md" --pkg "$DIST/make-$V.pkg" --min-os 10.9.5
       - name: Unsigned stand-in feed (never published)
-        if: needs.ver.outputs.publish != 'yes'
+        if: needs.version-check.outputs.publish != 'yes'
         run: sh "$SHIPYARD_SCRIPTS/stand-in-feeds.sh" "$DIST" "$V"
       - name: Artifact conformance
         run: |
@@ -203,7 +210,7 @@ jobs:
           facts="$(sh "$SHIPYARD_SCRIPTS/artifact-facts.sh" "$DIST" "$V")"
           printf '%s\n' "$facts" | sh "$SHIPYARD_SCRIPTS/check-artifact-conformance.sh"
       - name: The feed is an upgrade
-        if: needs.ver.outputs.publish == 'yes'
+        if: needs.version-check.outputs.publish == 'yes'
         run: sh "$SHIPYARD_SCRIPTS/assert_appcast_upgradeable.sh" --appcast "$DIST/make.xml" --version "$V"
       - uses: actions/upload-artifact@v7
         with:
@@ -217,11 +224,11 @@ jobs:
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
 
   installed-arm64:
-    needs: [ver, package]
+    needs: [version-check, package]
     runs-on: macos-26
     timeout-minutes: 30
     env:
-      V: ${{ needs.ver.outputs.version }}
+      V: ${{ needs.version-check.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
@@ -245,7 +252,7 @@ jobs:
           /usr/local/bin/mavergreen check
 
   vm-test:
-    needs: [ver, package]
+    needs: [version-check, package]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -259,7 +266,7 @@ jobs:
       - name: Install the pkg on Mac OS X 10.9 and run make and gmake there
         uses: Mavergreen/mavericks-vm@v1
         env:
-          MK_VERSION: ${{ needs.ver.outputs.version }}
+          MK_VERSION: ${{ needs.version-check.outputs.version }}
         with:
           image-key: ${{ secrets.MAVERICKS_VM_KEY }}
           envs: MK_VERSION
@@ -276,16 +283,20 @@ jobs:
             /usr/local/bin/mavergreen check
 
   scan:
-    needs: [ver, package]
-    if: always() && needs.ver.outputs.publish == 'yes'
+    needs: [version-check, package]
+    if: always() && needs.version-check.outputs.publish == 'yes'
     permissions: { actions: read, contents: read }
     uses: Mavergreen/shipyard/.github/workflows/scan-for-key.yml@v1
     with: { artifact: mavergreen-make }
     secrets: { SPARKLE_PRIVATE_KEY: "${{ secrets.SPARKLE_PRIVATE_KEY }}" }
 
   publish:
-    needs: [ver, tests, build-arm64, build-x86_64, package, installed-arm64, vm-test, scan]
-    if: needs.ver.outputs.publish == 'yes'
+    needs: [version-check, tests, build-arm64, build-x86_64, package, installed-arm64, vm-test, scan]
+    if: needs.version-check.outputs.publish == 'yes'
     permissions: { contents: write }
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
-    with: { version: "${{ needs.ver.outputs.version }}", artifact: mavergreen-make }
+    with:
+      version: "${{ needs.version-check.outputs.version }}"
+      product: make
+      release-mode: "${{ needs.version-check.outputs.mode }}"
+      artifact: mavergreen-make
