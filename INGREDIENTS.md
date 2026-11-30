@@ -76,6 +76,10 @@ opt-in. `build/build-updater.sh` builds it with clang22 (`RequireAppleClang` off
 this repo compiles, once per arch, and merges the two into one universal app. Its public key is the
 family's, in `updater/ed25519_key.pub`.
 
+## Versioning
+
+- port
+
 ## Declared state
 
 - upstream: UPSTREAM_VERSION
