@@ -1,8 +1,8 @@
 #!/bin/sh
-# platform: macOS-only -- build/build-updater.sh builds a Cocoa app
+# platform: host-agnostic
 #   usage: tests/build-updater-test.sh
 #          A toolchain that cannot be had stops build/build-updater.sh before CMake runs, even when the
-#          caller's environment still holds another toolchain's CLANG22_BIN; and the host's own arch
+#          caller's environment still holds another toolchain's CLANG22_BIN; and a supported slice
 #          builds under a build root whose path has a space.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -18,10 +18,10 @@ mk_toolchain "$arch" > /dev/null
 mkdir -p "$t/repo"
 cp -Rp "$MAVERICKS_ROOT/build" "$MAVERICKS_ROOT/components" "$MAVERICKS_ROOT/updater" \
   "$MAVERICKS_ROOT/CMakeLists.txt" "$MAVERICKS_ROOT/UPSTREAM_VERSION" "$t/repo/"
-printf '%s\n' 0.0.0-mavericks.0 > "$t/repo/components/clang22/version"
+printf '%s\n' invalid/pin > "$t/repo/components/clang22/version"
 if env CLANG22_BIN="$CLANG22_BIN" MACOSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
   sh "$t/repo/build/build-updater.sh" --arch "$arch" --out "$t/bad/make-updater.app" > "$t/o" 2>&1; then
-  fail "build-updater built with a clang22 pin that does not exist"
+  fail "build-updater built with an invalid clang22 pin"
 fi
 grep -q "the $arch updater did not build" "$t/o" || fail "the refusal does not name the arch: $(cat "$t/o")"
 grep -q 'compiler identification' "$t/o" && fail "CMake configured after mk_toolchain failed: $(grep 'compiler identification' "$t/o")"

@@ -1,12 +1,13 @@
 #!/bin/sh
-# platform: macOS-only -- build/package-pkg.sh runs pkgbuild and productbuild, and pkgutil expands the result
+# platform: host-agnostic
 #   usage: [MK_STAGE=DIR [MK_UPDATER_APP=APP]] tests/package-manifest-test.sh
+#          tests/package-manifest-test.sh PKG VERSION checks the actual universal release package.
 #          Packages a tiny universal stand-in stage with build/package-pkg.sh, expands the pkg and runs its
 #          postinstall against a scratch volume: the components, Distribution, payload, manifest, updater
 #          and farm links are what the family and this product expect, and the tree's own bin holds make
 #          and a gmake link to it. With MK_STAGE (a stage from build/build-make.sh or build/merge.sh) it
 #          also packages that, with MK_UPDATER_APP or an updater build/build-updater.sh builds for this
-#          host, runs shipyard's artifact conformance over it, and runs the expanded gmake.
+#          stage's slices, and runs shipyard's artifact conformance over it. Runtime is exercised by the installed jobs.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 MAVERICKS_ROOT="$(cd "$here/.." && pwd)"; export MAVERICKS_ROOT
@@ -24,11 +25,16 @@ upd_id="$(sh "$SHIPYARD_SCRIPTS/product-name.sh" updater-bundle-id "$short")"
 feed="$(sh "$SHIPYARD_SCRIPTS/product-name.sh" feed "$short")"
 upd_rel="$(sh "$SHIPYARD_SCRIPTS/product-name.sh" updater-app "$short")"
 label="$(sh "$SHIPYARD_SCRIPTS/product-name.sh" agent-label "$short")"
-mk_toolchain "$(uname -m)" > /dev/null
+mk_clang22 > /dev/null
+LIPO="$CLANG22_BIN/llvm-lipo" OTOOL="$CLANG22_BIN/llvm-otool" NM="$CLANG22_BIN/llvm-nm" STRINGS="$CLANG22_BIN/llvm-strings"
+export LIPO OTOOL NM STRINGS
+STEVEDORE="$(sh "$SHIPYARD_SCRIPTS/fetch_stevedore.sh")"
+export STEVEDORE
+pkg_read="$SHIPYARD_SCRIPTS/pkg_read.sh"
 mkdir -p "$(mk_build_root)"
 t="$(mktemp -d "$(mk_build_root)/package-test.XXXXXX")"
 trap 'rm -rf "$t"' EXIT
-PB=/usr/libexec/PlistBuddy
+plist_get() { "$STEVEDORE" plist get "$1" "$2"; }
 [ "$id" = dev.mavergreen.make ] || fail "shipyard's registry gives make the identifier '$id', not dev.mavergreen.make"
 
 tiny_updater() {
@@ -50,10 +56,10 @@ EOF
 
 expand() {
   rm -rf "$t/x" "$t/root" "$t/scripts"
-  pkgutil --expand "$1" "$t/x" || fail "pkgutil could not expand $1"
+  sh "$pkg_read" expand "$1" "$t/x" || fail "could not expand $1"
   mkdir -p "$t/root" "$t/scripts"
-  for c in "$t/x"/*.pkg; do
-    tar -xf "$c/Payload" -C "$t/root" || fail "could not read $c/Payload"
+  for component in dev.mavergreen.base "$id"; do
+    sh "$pkg_read" payload "$t/x" "$component" "$t/root" || fail "could not read the $component payload"
   done
   for c in "$t/x"/*.pkg; do
     if [ "$(sed -n 's/.*<pkg-info[^>]* identifier="\([^"]*\)".*/\1/p' "$c/PackageInfo")" = "$id" ]; then
@@ -79,16 +85,16 @@ check_pkg() {
   [ -z "$stray" ] || fail "the payload installs outside $prefix and the updater: $stray"
   grep -q "^$upd_rel/Contents/Info.plist$" "$t/files" || fail "the payload has no $upd_rel"
   grep -q "^$upd_rel/Contents/MacOS/$short-updater$" "$t/files" || fail "the payload's updater has no executable"
-  [ "$("$PB" -c 'Print :CFBundleIdentifier' "$t/root/$upd_rel/Contents/Info.plist")" = "$upd_id" ] \
+  [ "$(plist_get "$t/root/$upd_rel/Contents/Info.plist" CFBundleIdentifier)" = "$upd_id" ] \
     || fail "the updater's bundle id is not $upd_id"
   grep -q "^Library/LaunchAgents/$label\.plist$" "$t/files" || fail "the payload has no $label LaunchAgent"
   m="$t/root$prefix/mavergreen.plist"
-  [ "$("$PB" -c 'Print :identifier' "$m")" = "$id" ] || fail "manifest identifier is not $id"
-  [ "$("$PB" -c 'Print :product' "$m")" = "$short" ] || fail "manifest product is not $short"
-  [ "$("$PB" -c 'Print :group' "$m")" = "$short" ] || fail "manifest group is not $short"
-  [ -z "$("$PB" -c 'Print :line' "$m" 2>/dev/null)" ] || fail "manifest declares a line; make is unlined"
-  [ "$("$PB" -c 'Print :version' "$m")" = "$V" ] || fail "manifest version is not $V"
-  [ "$("$PB" -c 'Print :appcast' "$m")" = "$feed" ] || fail "manifest appcast is not $feed"
+  [ "$(plist_get "$m" identifier)" = "$id" ] || fail "manifest identifier is not $id"
+  [ "$(plist_get "$m" product)" = "$short" ] || fail "manifest product is not $short"
+  [ "$(plist_get "$m" group)" = "$short" ] || fail "manifest group is not $short"
+  [ -z "$(plist_get "$m" line 2>/dev/null)" ] || fail "manifest declares a line; make is unlined"
+  [ "$(plist_get "$m" version)" = "$V" ] || fail "manifest version is not $V"
+  [ "$(plist_get "$m" appcast)" = "$feed" ] || fail "manifest appcast is not $feed"
 
   b="$t/root$prefix/bin"
   [ -f "$b/make" ] && [ ! -L "$b/make" ] || fail "the tree's bin/make is not a plain file"
@@ -109,6 +115,16 @@ check_pkg() {
   [ "$(cat "$t/root/usr/local/mavergreen/var/mavergreen/selections/$short")" = "$short" ] \
     || fail "installing the only member did not select it"
 }
+
+if [ "$#" -ne 0 ]; then
+  [ "$#" -eq 2 ] || fail "usage: package-manifest-test.sh [PKG VERSION]"
+  V="$2"
+  expand "$1"
+  check_pkg "$1" "x86_64,arm64"
+  MK_STAGE="$t/root" sh "$here/smoke-test.sh" --static "x86_64 arm64"
+  echo "PASS release package: both slices, manifest, updater, payload and scratch-volume postinstall"
+  exit 0
+fi
 
 tiny_machos "$t" "$up"
 mkdir -p "$t/tiny" "$t/upd" "$t/out"
@@ -137,12 +153,13 @@ if sh "$package" --stage "$t/old" --updater-app "$t/upd/$short-updater.app" --ve
 fi
 grep -q "does not name GNU Make $up" "$t/o" || fail "the make-version refusal says: $(cat "$t/o")"
 [ -z "$(ls "$t/out")" ] || fail "a refused packaging left $(ls "$t/out") behind"
-ls -lRT "$t/tiny" > "$t/before"
+COPYFILE_DISABLE=1 tar -cf "$t/before.tar" -C "$t/tiny" .
 sh "$package" --stage "$t/tiny" --updater-app "$t/upd/$short-updater.app" --version "$V" --out "$t/out" > "$t/o" 2>&1 \
   || fail "package-pkg failed on the tiny stage: $(cat "$t/o")"
 pkg="$t/out/make-$V.pkg"
 [ -f "$pkg" ] || fail "no $pkg: $(ls "$t/out")"
-ls -lRT "$t/tiny" | cmp -s - "$t/before" || fail "package-pkg changed the caller's stage"
+COPYFILE_DISABLE=1 tar -cf "$t/after.tar" -C "$t/tiny" .
+cmp -s "$t/before.tar" "$t/after.tar" || fail "package-pkg changed the caller's stage"
 expand "$pkg"
 check_pkg "$pkg" "x86_64,arm64"
 echo "PASS tiny stage: base then $id, both arches, the 10.9.5 floor, the GPL and welcome; the payload is $prefix, its updater and agent; the tree's bin holds make (Mach-O) and gmake (a link to it); the manifest, the farm's gmake and make and their manpages"
@@ -152,32 +169,28 @@ if [ -z "${MK_STAGE:-}" ]; then
   exit 0
 fi
 [ -d "$MK_STAGE$prefix" ] || fail "MK_STAGE has no $prefix"
+archs="$("$LIPO" -info "$MK_STAGE$prefix/bin/make" | sed -n 's/.*: //p' | xargs)"
+[ -n "$archs" ] || fail "MK_STAGE has no readable slices in $prefix/bin/make"
 app="${MK_UPDATER_APP:-}"
 if [ -z "$app" ]; then
   app="$t/real-upd/$short-updater.app"
-  sh "$MAVERICKS_ROOT/build/build-updater.sh" --arch "$(uname -m)" --out "$app" > "$t/o" 2>&1 \
+  for arch in $archs; do set -- "$@" --arch "$arch"; done
+  sh "$MAVERICKS_ROOT/build/build-updater.sh" "$@" --out "$app" > "$t/o" 2>&1 \
     || fail "build-updater failed: $(cat "$t/o")"
 fi
-RV="$("$PB" -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+RV="$(plist_get "$app/Contents/Info.plist" CFBundleShortVersionString)"
 mkdir -p "$t/dist"
 sh "$package" --stage "$MK_STAGE" --updater-app "$app" --version "$RV" --out "$t/dist" > "$t/o" 2>&1 \
   || fail "package-pkg failed on $MK_STAGE: $(cat "$t/o")"
 V="$RV"
 pkg="$t/dist/make-$V.pkg"
-archs="$(echo $("$CLANG22_BIN/llvm-lipo" -info "$MK_STAGE$prefix/bin/make" | sed -n 's/.*: //p'))"
 expand "$pkg"
 check_pkg "$pkg" "$(printf '%s' "$archs" | tr ' ' ',')"
-ran=""
-case " $archs " in
-  *" $(uname -m) "*)
-    got="$(env -i PATH=/usr/bin:/bin "$t/root/usr/local/mavergreen/bin/gmake" --version | sed -n 1p)" \
-      || fail "the expanded gmake did not run"
-    [ "$got" = "GNU Make $up" ] || fail "the expanded gmake says '$got'"
-    ran=", and the expanded gmake runs" ;;
-esac
 sh "$SHIPYARD_SCRIPTS/stand-in-feeds.sh" "$t/dist" "$V" > "$t/o" 2>&1 || fail "stand-in-feeds failed: $(cat "$t/o")"
-facts="$(sh "$SHIPYARD_SCRIPTS/artifact-facts.sh" "$t/dist" "$V" "$MAVERICKS_ROOT")" || fail "artifact-facts failed"
+# platform: outside Actions, artifact-facts needs the repo name to identify the product's conformance policy.
+facts="$(GITHUB_REPOSITORY="${GITHUB_REPOSITORY:-Mavergreen/make}" \
+  sh "$SHIPYARD_SCRIPTS/artifact-facts.sh" "$t/dist" "$V" "$MAVERICKS_ROOT")" || fail "artifact-facts failed"
 printf '%s\n' "$facts" | sh "$SHIPYARD_SCRIPTS/check-artifact-conformance.sh" > "$t/o" 2>&1 \
   || fail "conformance: $(cat "$t/o")"
-echo "PASS real stage ($archs): the same, conformance ($(tail -1 "$t/o"))$ran"
+echo "PASS real stage ($archs): the same, conformance ($(tail -1 "$t/o"))"
 echo "PASS: package (ran: tiny stage, real stage)"

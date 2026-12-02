@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- pkgbuild and productbuild, through shipyard's build_component_pkg.sh and set_install_floor.sh
+# platform: host-agnostic
 #   usage: build/package-pkg.sh --stage STAGE --updater-app APP --version V --out DIR
 #          Packages the tree at STAGE/usr/local/mavergreen/make (from build/build-make.sh, or universal from
 #          build/merge.sh) and APP (build/build-updater.sh) as DIR/make-V.pkg: the dev.mavergreen.base
@@ -37,13 +37,15 @@ case "$V" in
   "$up"-mavericks.[1-9]*) ;;
   *) die "--version $V is not UPSTREAM_VERSION $up with a -mavericks.N" ;;
 esac
-updv="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null)" \
+STEVEDORE="$(sh "$SHIPYARD_SCRIPTS/fetch_stevedore.sh")" || die "could not fetch stevedore"
+export STEVEDORE
+updv="$("$STEVEDORE" plist get "$app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null)" \
   || die "$app has no Contents/Info.plist with a CFBundleShortVersionString"
 [ "$updv" = "$V" ] || die "$app is version $updv, not $V"
 
-mk_toolchain "$(uname -m)" > /dev/null
+mk_clang22 > /dev/null
 "$CLANG22_BIN/llvm-strings" "$tree/bin/make" | grep -qx "$up" || die "$tree/bin/make does not name GNU Make $up"
-archs_of() { echo $("$CLANG22_BIN/llvm-lipo" -info "$1" | sed -n 's/.*: //p'); }
+archs_of() { "$CLANG22_BIN/llvm-lipo" -info "$1" | sed -n 's/.*: //p' | xargs; }
 makearchs="$(archs_of "$tree/bin/make")"
 updarchs="$(archs_of "$app/Contents/MacOS/$short-updater")"
 host=""

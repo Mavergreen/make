@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- build/merge.sh lipos with clang22's llvm-lipo
+# platform: host-agnostic
 #   usage: tests/merge-test.sh
 #          build/merge.sh on stand-in x86_64 and arm64 stages: the merged make carries both arches, the
 #          gmake links survive, and a text file that differs, or an OUT that exists, is refused with
@@ -9,7 +9,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 MAVERICKS_ROOT="$(cd "$here/.." && pwd)"; export MAVERICKS_ROOT
 . "$MAVERICKS_ROOT/build/toolchain.sh"
 . "$here/fixtures/tiny-stage.sh"
-mk_toolchain "$(uname -m)" > /dev/null
+mk_clang22 > /dev/null
 mkdir -p "$(mk_build_root)"
 t="$(mktemp -d "$(mk_build_root)/merge-test.XXXXXX")"
 trap 'rm -rf "$t"' EXIT

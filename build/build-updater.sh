@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- builds a Cocoa app against the macOS SDK
+# platform: host-agnostic
 #   usage: build/build-updater.sh --arch x86_64|arm64 [--arch x86_64|arm64] --out APP
 #          Builds the Sparkle updater (CMakeLists.txt) with mk_toolchain's clang22 and shipyard's
 #          MavericksToolchain.cmake, one configure per arch (x86_64: 10.9 SDK, minos 10.9; arm64: 11.3
@@ -37,11 +37,13 @@ mkdir -p "$(mk_build_root)"
 work="$(mktemp -d "$(mk_build_root)/updater.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 for a in $archs; do
+  # platform: Shipyard's Linux toolchain resolves unused languages too, so pass the product's clang++.
   ( mk_toolchain "$a" > /dev/null \
-    && "$cmake_bin" -S "$MAVERICKS_ROOT" -B "$work/$a" \
+    && CXX="$CLANG22_BIN/clang++" OBJCXX="$CLANG22_BIN/clang++" "$cmake_bin" -S "$MAVERICKS_ROOT" -B "$work/$a" \
       -DCMAKE_TOOLCHAIN_FILE="$tc" -DCMAKE_OSX_ARCHITECTURES="$a" \
       -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET" \
-      -DCMAKE_OBJC_COMPILER="$CLANG22_BIN/clang" -DCMAKE_OBJC_FLAGS=--no-default-config \
+      -DCMAKE_OBJC_COMPILER="$CLANG22_BIN/clang" -DCMAKE_OBJC_COMPILER_TARGET="$MK_TARGET" \
+      -DCMAKE_OBJC_FLAGS=--no-default-config \
       -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld \
     && "$cmake_bin" --build "$work/$a" ) >&2 || die "the $a updater did not build"
 done
@@ -50,10 +52,8 @@ mkdir -p "$(dirname "$out")"
 case "$archs" in
   " x86_64" | " arm64") cp -Rp "$work/${archs# }/$app" "$out" ;;
   *)
-    mk_toolchain "$(uname -m)" > /dev/null
-    mkdir "$work/bin"
-    ln -s "$CLANG22_BIN/llvm-lipo" "$work/bin/lipo"
-    PATH="$work/bin:$PATH" sh "$SHIPYARD_SCRIPTS/lipo-merge-tree.sh" --a "$work/x86_64/$app" \
+    mk_clang22 > /dev/null
+    LIPO="$CLANG22_BIN/llvm-lipo" sh "$SHIPYARD_SCRIPTS/lipo-merge-tree.sh" --a "$work/x86_64/$app" \
       --b "$work/arm64/$app" --out "$out" --require-archs "x86_64 arm64" >&2 ;;
 esac
 echo "build-updater:$archs updater at $out" >&2

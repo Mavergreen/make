@@ -1,5 +1,5 @@
-# platform: macOS-only -- llvm-lipo builds the universal stand-in
-#   usage: . tests/fixtures/tiny-stage.sh; mk_toolchain ARCH; tiny_machos DIR [VERSION]; tiny_stage STAGE MACHO
+# platform: host-agnostic
+#   usage: . tests/fixtures/tiny-stage.sh; mk_clang22; tiny_machos DIR [VERSION]; tiny_stage STAGE MACHO
 #          tiny_machos writes DIR/x86_64, DIR/arm64 (a bare Mach-O header of each arch, then VERSION as a
 #          string, as GNU Make's binary carries its version) and DIR/fat (both).
 #          tiny_stage lays out the tree build/build-make.sh stages, under STAGE/usr/local/mavergreen/make,

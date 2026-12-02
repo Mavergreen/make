@@ -6,7 +6,7 @@ is an input to the product; the *own upstream* is the thing this repo exists to 
 | Ingredient | Pinned in | Renovate | On a bump |
 |---|---|---|---|
 | GNU Make (own upstream) | `UPSTREAM_VERSION`, with the tarball's SHA-256 in `UPSTREAM_SHA256` | ✅ `git-tags` on GNU's `make.git` moves `UPSTREAM_VERSION`; `UPSTREAM_SHA256` moves by hand | `release.yml` on push to main cuts `-mavericks.1` |
-| clang22 (the compiler: the cross pkg off 10.9, the installed release on 10.9) | `components/clang22/version` | ✅ `github-releases` on `Mavergreen/clang-22`, `-mavericks.N` versioning | repackage → `-mavericks.(N+1)` |
+| clang22 (the compiler: the Linux archive on Ubuntu, the cross pkg on a modern Mac, the installed release on 10.9) | `components/clang22/version` | ✅ `github-releases` on `Mavergreen/clang-22`, `-mavericks.N` versioning | repackage → `-mavericks.(N+1)` |
 | MacOSX10.9 and 11.3 SDKs, Sparkle framework | `Mavergreen/shipyard@v1` | ✅ github-actions manager tracks the tag | `@v1` is a moving tag, so content moves without a path changing |
 
 No Recaulk: the compat guard finds no post-10.9 import in `make` built against the 10.9 SDK, so
@@ -29,12 +29,13 @@ directory), `TMPDIR`, `PATH` (clang22's `bin`, then `/usr/bin:/bin:/usr/sbin:/sb
 Tools: `CC` names clang22 with `--no-default-config`, the target, shipyard's pinned SDK and lld.
 
 - **Slices:** x86_64 for 10.9 with the 10.9 SDK, arm64 for 11.0 with the 11.3 SDK. A Mac OS X 10.9
-  box builds x86_64 only, since its clang22 has no AArch64 backend.
+  box builds x86_64 only, since its clang22 has no AArch64 backend. CI cross-builds both slices on Ubuntu.
 - **Flags:** `--disable-nls --without-guile`, `-O2`. `-ffile-prefix-map` maps the build root and work
   directory to `.`, and `-Wl,-oso_prefix,.` does the same for debug-map paths, so no installed file
   names the build host.
-- **Native and cross agree:** configure runs as a cross build whenever the target arch is not the
-  host's. On 10.9, configure's `src/config.h` from a native x86_64 run and from a run forced to cross
+- **Configure:** Linux uses cross mode for both slices. On a Mac, configure uses cross mode when the
+  target arch differs from the host's. It probes the same pinned Mach-O linker that Clang uses.
+  On 10.9, configure's `src/config.h` from a native x86_64 run and from a run forced to cross
   differed in exactly two run tests, `gettimeofday` and a working `strcoll`, which a cross build answers
   "no". Both exist on every macOS this targets, so every build passes
   `ac_cv_func_gettimeofday=yes ac_cv_func_strcoll_works=yes`, and the two modes give the same
@@ -49,7 +50,8 @@ Tools: `CC` names clang22 with `--no-default-config`, the target, shipyard's pin
   fails on any installed file naming the build root, `$HOME`, `Library/Caches`, `/var/folders` or a
   package manager's prefix; then `tests/smoke-runtime.sh`, which needs neither clang22 nor shipyard, runs
   `make` and `gmake`, and builds a Makefile with a pattern rule, `$(shell)` and `-j4` whose four jobs
-  must all run at once. x86_64 runs on-target, never under Rosetta.
+  must all run at once. CI runs these runtime checks after installing the release package on a
+  native arm64 runner and in a Mavericks x86_64 guest.
 
 ## How the pkg is made
 
@@ -60,7 +62,9 @@ from a native 10.9 build, as `make-<version>.pkg`: shipyard's `dev.mavergreen.ba
 `dev.mavergreen.make`, with the 10.9.5 install floor, the Installer host arches `bin/make` carries,
 make's `COPYING` as the license, and `stage_product.sh`'s manifest and install scripts. Everything in
 the tree's `bin` and `share/man` is exported, so the family's `PATH` gets `gmake` and `make`, and its
-`MANPATH` `gmake.1` and `make.1`; the info manual is not exported, and is read by path.
+`MANPATH` `gmake.1` and `make.1`. Read the info manual by path. The Ubuntu tests use Shipyard's
+portable readers to expand the release package and verify the universal payload. They check the
+link farm by running the packaged postinstall against a scratch volume.
 
 ## What a release carries
 
@@ -79,6 +83,10 @@ family's, in `updater/ed25519_key.pub`.
 ## Versioning
 
 - port
+
+## Conformance deviations
+
+- macos-runner:release.yml:installed-arm64: The real macOS Installer, ARM64 runtime, and installed link farm require an arm64 Mac. Ubuntu builds and verifies the package before this job starts.
 
 ## Declared state
 

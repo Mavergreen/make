@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- build/toolchain.sh gets clang22 from a pkg
+# platform: host-agnostic
 #   usage: build/build-make.sh --arch x86_64|arm64 --stage DIR
 #          Builds the GNU Make release UPSTREAM_VERSION names for one arch with mk_toolchain's clang22, in
 #          a hermetic environment, with make's own configure and build.sh (so building it needs no make),
@@ -37,7 +37,11 @@ src="$(sh "$here/fetch-make.sh" --dest "$work")"
 gnu() { printf '%s' "$1" | sed 's/^arm64$/aarch64/'; }
 case "$arch" in x86_64) darwin=13 ;; arm64) darwin=20 ;; esac
 target="$(gnu "$arch")-apple-darwin$darwin"
-if [ "$(uname -m)" = "$arch" ]; then build="$target"; else build="$(gnu "$(uname -m)")-apple-darwin$(uname -r | cut -d. -f1)"; fi
+if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = "$arch" ]; then
+  build="$target"
+else
+  build="$(mk_hermetic /bin/sh "$src/build-aux/config.guess")"
+fi
 prefix_maps=""
 for d in "$(mk_build_root)" "$work"; do
   for p in "$d" "$(cd -P "$d" && pwd)"; do prefix_maps="$prefix_maps -ffile-prefix-map=$p=."; done
@@ -45,9 +49,10 @@ done
 mkdir "$work/obj"
 srcrel="../${src#"$work"/}"
 # spec: INGREDIENTS.md "How GNU Make is built" -- the two run-test answers a cross build cannot measure
+# platform: configure probes LD independently of Clang, so give it the same Mach-O linker.
 ( cd "$work/obj" && mk_hermetic /bin/sh "$srcrel/configure" --build="$build" --host="$target" --prefix="$prefix" \
     --disable-nls --without-guile --disable-dependency-tracking \
-    CC="$CC" AR="$AR" RANLIB="$RANLIB" CFLAGS="-O2$prefix_maps" LDFLAGS=-Wl,-oso_prefix,. MAKE=/usr/bin/false \
+    CC="$CC" LD="$CLANG22_BIN/ld64.lld" AR="$AR" RANLIB="$RANLIB" CFLAGS="-O2$prefix_maps" LDFLAGS=-Wl,-oso_prefix,. MAKE=/usr/bin/false \
     ac_cv_func_gettimeofday=yes ac_cv_func_strcoll_works=yes ) > "$work/configure.log" 2>&1 || {
   tail -30 "$work/configure.log" >&2; die "make's configure failed ($work/configure.log)"; }
 ( cd "$work/obj" && mk_hermetic /bin/sh "$srcrel/build.sh" ) > "$work/build.log" 2>&1 || {

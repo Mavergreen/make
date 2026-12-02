@@ -1,8 +1,8 @@
 #!/bin/sh
-# platform: macOS-only -- build/build-make.sh gets clang22 from a pkg
+# platform: host-agnostic
 #   usage: tests/build-make-test.sh
 #          Builds every arch this host can, from an environment whose PATH, compiler flags and pkg-config
-#          point at /opt/pkg, and checks each stage with tests/smoke-test.sh. Exits 0 when every arch it
+#          point at /opt/pkg, and checks each stage with tests/smoke-test.sh --static. Exits 0 when every arch it
 #          could build passed, 77 when it could build none.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -37,11 +37,7 @@ for arch in x86_64 arm64; do
   [ ! -f "$t/decoy-ran" ] || fail "the build ran a decoy from PATH: $(cat "$t/decoy-ran")"
   leaks="$(grep -r -l -e /opt/pkg "$stage" || true)"
   [ -z "$leaks" ] || fail "the stage names /opt/pkg in: $leaks"
-  rc=0; MK_STAGE="$stage" sh "$here/smoke-test.sh" || rc=$?
-  case "$rc" in
-    0|77) ;;
-    *) fail "the smoke test failed" ;;
-  esac
+  MK_STAGE="$stage" sh "$here/smoke-test.sh" --static "$arch" || fail "the static smoke test failed"
   echo "PASS $arch: built from a PATH and flags pointing at /opt/pkg, which nothing ran and nothing in the stage names"
   ran="$ran $arch"
 done

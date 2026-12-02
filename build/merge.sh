@@ -1,5 +1,5 @@
 #!/bin/sh
-# platform: macOS-only -- lipo-merge-tree.sh lipos the slices with clang22's llvm-lipo
+# platform: host-agnostic
 #   usage: build/merge.sh --x86_64 STAGE --arm64 STAGE --out STAGE
 #          Merges an x86_64 and an arm64 stage from build/build-make.sh into one universal stage at OUT,
 #          which must not exist, with shipyard's lipo-merge-tree.sh --require-archs "x86_64 arm64" and
@@ -27,16 +27,11 @@ prefix=/usr/local/mavergreen/make
 for s in "$x" "$a"; do [ -d "$s$prefix" ] || die "$s has no $prefix"; done
 [ ! -e "$out" ] && [ ! -L "$out" ] || die "$out already exists"
 
-mk_toolchain "$(uname -m)" > /dev/null
-mkdir -p "$(mk_build_root)"
-work="$(mktemp -d "$(mk_build_root)/merge.XXXXXX")"
-made=""
-trap 'rm -rf "$work"; [ -z "$made" ] || rm -rf "$out"' EXIT
-mkdir "$work/bin"
-ln -s "$CLANG22_BIN/llvm-lipo" "$work/bin/lipo"
+mk_clang22 > /dev/null
 made=1
+trap '[ -z "$made" ] || rm -rf "$out"' EXIT
 mkdir -p "$out${prefix%/*}"
-PATH="$work/bin:$PATH" sh "$SHIPYARD_SCRIPTS/lipo-merge-tree.sh" --a "$x$prefix" --b "$a$prefix" --out "$out$prefix" \
+LIPO="$CLANG22_BIN/llvm-lipo" sh "$SHIPYARD_SCRIPTS/lipo-merge-tree.sh" --a "$x$prefix" --b "$a$prefix" --out "$out$prefix" \
   --require-archs "x86_64 arm64" >&2 || die "the slices did not merge"
 made=""
 echo "merge: universal GNU Make at $out$prefix" >&2
