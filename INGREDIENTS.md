@@ -84,6 +84,10 @@ family's, in `updater/ed25519_key.pub`.
 
 - port
 
+## Trust
+
+- trust: none: build tool; no TLS
+
 ## Conformance deviations
 
 - macos-runner:release.yml:installed-arm64: The real macOS Installer, ARM64 runtime, and installed link farm require an arm64 Mac. Ubuntu builds and verifies the package before this job starts.
