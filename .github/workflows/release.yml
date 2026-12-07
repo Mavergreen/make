@@ -229,6 +229,7 @@ jobs:
 
   installed-arm64:
     needs: [version-check, package]
+    if: needs.version-check.outputs.publish == 'yes'
     runs-on: macos-26
     timeout-minutes: 30
     env:
