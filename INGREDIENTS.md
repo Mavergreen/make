@@ -90,7 +90,8 @@ family's, in `updater/ed25519_key.pub`.
 
 ## Conformance deviations
 
-- macos-runner:release.yml:installed-arm64: The real macOS Installer, ARM64 runtime, and installed link farm require an arm64 Mac. Ubuntu builds and verifies the package before this job starts.
+- arm64:usr/local/mavergreen/make/bin/*: developers and CI on Apple Silicon run this Make to build Mavericks artifacts, so the pkg carries an arm64 (11.0) slice beside the x86_64 (10.9) one. `modern-smoke` installs the run's pkg and runs it natively. Revisit when nothing that produces Mavericks artifacts runs on arm64.
+- macos-runner:release.yml:modern-smoke: the arm64 slice, the real macOS Installer and the installed link farm can be proven only on an Apple Silicon Mac; Ubuntu builds and verifies the pkg first, and the job runs only when the run publishes. Exit: the arm64 slice is dropped, or a Linux-hosted way to launch arm64 macOS binaries exists.
 
 ## Declared state
 

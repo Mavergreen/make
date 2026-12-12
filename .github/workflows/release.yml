@@ -226,7 +226,7 @@ jobs:
       - name: The packaging must not have written into the source tree
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
 
-  installed-arm64:
+  modern-smoke:
     needs: [version-check, package]
     if: needs.version-check.outputs.publish == 'yes'
     runs-on: macos-26
@@ -296,7 +296,7 @@ jobs:
     secrets: { SPARKLE_PRIVATE_KEY: "${{ secrets.SPARKLE_PRIVATE_KEY }}" }
 
   publish:
-    needs: [version-check, tests, build-arm64, build-x86_64, package, installed-arm64, vm-test, scan]
+    needs: [version-check, tests, build-arm64, build-x86_64, package, modern-smoke, vm-test, scan]
     if: needs.version-check.outputs.publish == 'yes'
     permissions: { contents: write }
     uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
