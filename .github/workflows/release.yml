@@ -305,3 +305,13 @@ jobs:
       product: make
       release-mode: "${{ needs.version-check.outputs.mode }}"
       artifact: mavergreen-make
+
+  required:
+    name: required (release)
+    if: always()
+    needs: [version-check, tests, build-arm64, build-x86_64, package, modern-smoke, vm-test, scan, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: Mavergreen/shipyard/.github/actions/required-gate@v1
+        with:
+          needs: ${{ toJSON(needs) }}
