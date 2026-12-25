@@ -55,10 +55,14 @@ MAVERICKS_ALLOW_ARCHS="$archs" MAVERICKS_DEVIATIONS_ROOT="$MAVERICKS_ROOT" \
 : > "$t/deps"
 while read -r f; do
   for a in $archs; do
-    "$B/llvm-otool" -arch "$a" -L "$f" | sed 1d | awk -v f="$f" -v a="$a" '{ print f " (" a "): " $1 }' >> "$t/deps"
+    # platform: clang22's llvm-otool ignored -arch through 22.1.8-mavericks.51 and read the host's slice each time;
+    #           llvm-objdump reads the slice named, but exits 0 with no output for one the file lacks.
+    "$B/llvm-objdump" --macho --arch="$a" --dylibs-used "$f" > "$t/slice" || fail "llvm-objdump cannot read $f ($a)"
+    sed 1d "$t/slice" | awk -v f="$f" -v a="$a" '{ print f " (" a "): " $1 }' > "$t/slice-deps"
+    grep -q ': /usr/lib/libSystem.B.dylib$' "$t/slice-deps" || fail "$f's $a slice loads no libSystem: $(cat "$t/slice-deps")"
+    cat "$t/slice-deps" >> "$t/deps"
   done
 done < "$t/macho"
-grep -q ': /usr/lib/libSystem.B.dylib$' "$t/deps" || fail "the load-command scan found no libSystem: $(cat "$t/deps")"
 bad="$(grep -v ': /usr/lib/' "$t/deps" || true)"
 [ -z "$bad" ] || fail "a Mach-O loads something outside /usr/lib: $bad"
 
